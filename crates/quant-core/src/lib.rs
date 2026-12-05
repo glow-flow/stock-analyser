@@ -1,6 +1,7 @@
 pub mod cost;
 pub mod engine;
 pub mod models;
+pub mod scanner;
 pub mod store;
 pub mod strategies;
 pub mod sync;
