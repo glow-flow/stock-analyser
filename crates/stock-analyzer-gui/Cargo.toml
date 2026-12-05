@@ -1,0 +1,11 @@
+[package]
+name = "stock-analyzer-gui"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+quant-core = { path = "../quant-core" }
+slint = { version = "1.9", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+
+[build-dependencies]
+slint-build = "1.9"

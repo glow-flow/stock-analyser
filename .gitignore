@@ -1,0 +1,7 @@
+/target
+/data/*.db
+/data/*.db-wal
+/data/*.db-shm
+Cargo.lock
+*.exe
+*.pdb

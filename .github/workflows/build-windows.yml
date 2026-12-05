@@ -1,0 +1,44 @@
+name: Build Windows Native (Rust + Slint)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --workspace
+
+      - name: Build release binaries (CLI + Slint Software GUI)
+        run: cargo build --release --workspace
+
+      - name: Smoke test CLI (Pintu Reality Gate)
+        run: .\target\release\stock-analyzer-cli.exe
+
+      - name: Package Windows release bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\release\stock-analyzer-gui.exe dist\
+          Copy-Item target\release\stock-analyzer-cli.exe dist\
+          Copy-Item MASTER_PLAN.md dist\
+          Compress-Archive -Path dist\* -DestinationPath stock-analyzer-win-x64.zip -Force
+
+      - name: Upload Windows .exe Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-analyzer-win-x64
+          path: stock-analyzer-win-x64.zip
+          retention-days: 30

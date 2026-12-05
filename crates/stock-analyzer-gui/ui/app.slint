@@ -1,0 +1,278 @@
+import { Button, ComboBox, LineEdit, VerticalBox, HorizontalBox, ScrollView } from "std-widgets.slint";
+
+export struct StressRow {
+    scenario: string,
+    rt_bps: string,
+    cagr: string,
+    sharpe: string,
+    max_dd: string,
+    turnover: string,
+    trades: string,
+}
+
+export struct TicketRow {
+    pintu_symbol: string,
+    us_ticker: string,
+    weight: string,
+    idr_amount: string,
+    ref_usd: string,
+    max_limit_usd: string,
+    note: string,
+}
+
+export component AppWindow inherits Window {
+    title: "Stock Analyzer v2 (Rust + Slint) - Pintu Reality Gate";
+    min-width: 960px;
+    min-height: 640px;
+    background: #0d0f14;
+
+    in-out property <int> selected-strategy: 0;
+    in-out property <string> capital-idr: "5000000";
+    in-out property <string> status-text: "Siap. Klik 'Sync & Run' untuk memuat data pasar AS & uji Pintu Reality Gate.";
+    in-out property <bool> is-busy: false;
+
+    in-out property <string> gate-status: "BELUM DIUJI";
+    in-out property <bool> gate-passed: false;
+    in-out property <string> gate-metrics: "WFE: - | 95% Boot CI: - | DSR: -";
+    in-out property <string> perf-footer: "Engine: Pure Rust (Software Renderer ~15-30 MB RAM)";
+
+    in-out property <[StressRow]> stress-rows: [];
+    in-out property <[TicketRow]> ticket-rows: [];
+
+    callback sync-and-run();
+    callback strategy-changed(int);
+    callback capital-changed(string);
+
+    VerticalBox {
+        padding: 16px;
+        spacing: 12px;
+
+        // Top Header Bar
+        Rectangle {
+            background: #151922;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #252b3b;
+            height: 64px;
+
+            HorizontalBox {
+                padding: 12px;
+                spacing: 12px;
+                alignment: space-between;
+
+                VerticalBox {
+                    padding: 0px;
+                    spacing: 2px;
+                    Text {
+                        text: "STOCK ANALYZER v2";
+                        color: #d4af37;
+                        font-size: 18px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "Low-Turnover Quant Engine untuk Pintu Pro Spot (Pure Rust)";
+                        color: #9aa4b8;
+                        font-size: 11px;
+                    }
+                }
+
+                HorizontalBox {
+                    padding: 0px;
+                    spacing: 8px;
+                    alignment: end;
+
+                    ComboBox {
+                        width: 280px;
+                        model: [
+                            "HAA-Simple Pintu (TIPon Canary)",
+                            "LAA (Lethargic Asset Allocation)",
+                            "Dual-Gate Absolute Momentum"
+                        ];
+                        current-index <=> root.selected-strategy;
+                        selected => { root.strategy-changed(root.selected-strategy); }
+                    }
+
+                    LineEdit {
+                        width: 130px;
+                        placeholder-text: "Modal IDR";
+                        text <=> root.capital-idr;
+                        edited(val) => { root.capital-changed(val); }
+                    }
+
+                    Button {
+                        text: root.is-busy ? "Running..." : "Sync & Run";
+                        enabled: !root.is-busy;
+                        clicked => { root.sync-and-run(); }
+                    }
+                }
+            }
+        }
+
+        // Gate Banner
+        Rectangle {
+            background: root.gate-passed ? #12261e : #1c1f29;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: root.gate-passed ? #22c55e : #333b4f;
+            height: 52px;
+
+            HorizontalBox {
+                padding-left: 14px;
+                padding-right: 14px;
+                alignment: space-between;
+
+                HorizontalBox {
+                    padding: 0px;
+                    spacing: 10px;
+                    Text {
+                        text: "PINTU REALITY GATE: " + root.gate-status;
+                        color: root.gate-passed ? #4ade80 : #d4af37;
+                        font-size: 14px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.gate-metrics;
+                        color: #cbd5e1;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: root.status-text;
+                    color: #94a3b8;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Stress Test Matrix Card
+        Rectangle {
+            background: #151922;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #252b3b;
+            vertical-stretch: 1;
+
+            VerticalBox {
+                padding: 12px;
+                spacing: 6px;
+
+                Text {
+                    text: "Fee & Tax Stress-Test Matrix (Maker 0,12% / Taker 0,17% + CFX + PPh 22 0,21%)";
+                    color: #e2e8f0;
+                    font-size: 13px;
+                    font-weight: 700;
+                }
+
+                // Table Header
+                Rectangle {
+                    background: #1d2330;
+                    height: 28px;
+                    border-radius: 4px;
+                    HorizontalBox {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text { text: "Skenario Biaya"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 3; vertical-alignment: center; }
+                        Text { text: "RT bps"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: "CAGR %"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: "Sharpe"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: "MaxDD %"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: "TO %/thn"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: "Trades"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                    }
+                }
+
+                ScrollView {
+                    VerticalBox {
+                        padding: 0px;
+                        spacing: 4px;
+                        for row in root.stress-rows : Rectangle {
+                            background: #11151d;
+                            height: 28px;
+                            border-radius: 4px;
+                            HorizontalBox {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text { text: row.scenario; color: #e2e8f0; font-size: 11px; horizontal-stretch: 3; vertical-alignment: center; }
+                                Text { text: row.rt_bps; color: #cbd5e1; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: row.cagr; color: #4ade80; font-size: 11px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: row.sharpe; color: #f8fafc; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: row.max_dd; color: #f87171; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: row.turnover; color: #cbd5e1; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: row.trades; color: #94a3b8; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Action Ticket Card (Human-in-the-Loop Pintu Pro)
+        Rectangle {
+            background: #151922;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #252b3b;
+            vertical-stretch: 1;
+
+            VerticalBox {
+                padding: 12px;
+                spacing: 6px;
+
+                Text {
+                    text: "Live Action Ticket - Pintu Pro Spot (Eksekusi Limit Maker jam 21:35-04:00 WIB)";
+                    color: #d4af37;
+                    font-size: 13px;
+                    font-weight: 700;
+                }
+
+                Rectangle {
+                    background: #1d2330;
+                    height: 28px;
+                    border-radius: 4px;
+                    HorizontalBox {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text { text: "Ticker Pintu"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: "US Ref"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: "Bobot"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: "Alokasi IDR"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 2; vertical-alignment: center; }
+                        Text { text: "Ref USD"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: "Max Limit USD"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                    }
+                }
+
+                ScrollView {
+                    VerticalBox {
+                        padding: 0px;
+                        spacing: 4px;
+                        for tk in root.ticket-rows : Rectangle {
+                            background: #11151d;
+                            height: 30px;
+                            border-radius: 4px;
+                            HorizontalBox {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text { text: tk.pintu_symbol; color: #4ade80; font-size: 12px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: tk.us_ticker; color: #94a3b8; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: tk.weight; color: #f8fafc; font-size: 11px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: tk.idr_amount; color: #d4af37; font-size: 12px; font-weight: 700; horizontal-stretch: 2; vertical-alignment: center; }
+                                Text { text: tk.ref_usd; color: #cbd5e1; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+                                Text { text: tk.max_limit_usd; color: #38bdf8; font-size: 11px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.perf-footer;
+            color: #64748b;
+            font-size: 11px;
+        }
+    }
+}
