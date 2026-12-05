@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -42,3 +45,11 @@ jobs:
           name: stock-analyzer-win-x64
           path: stock-analyzer-win-x64.zip
           retention-days: 30
+
+      - name: Publish Latest GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Stock Analyzer Windows Native (Latest)
+          make_latest: true
+          files: stock-analyzer-win-x64.zip
