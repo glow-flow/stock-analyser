@@ -5,7 +5,7 @@ export struct ScanRow {
     us_ticker: string,
     price_usd: string,
     chg_1d: string,
-    mom_20d: string,
+    mom_6m12m: string,
     dd_52w: string,
     rsi14: string,
     signal_label: string,
@@ -34,39 +34,47 @@ export struct TicketRow {
 }
 
 export component AppWindow inherits Window {
-    title: "Stock Analyzer v2.1 (Rust + Slint) - Scanner xStocks & Pintu Reality Gate";
-    min-width: 1020px;
-    min-height: 680px;
+    title: "Stock Analyzer v2.2 (Rust + Slint) - Recovery 60rb->100rb & Pintu Pro";
+    min-width: 1040px;
+    min-height: 700px;
     background: #0d0f14;
 
     in-out property <int> active-tab: 0;
-    in-out property <string> status-text: "Siap. Klik 'Sync Semua' untuk memuat data terbaru 14 aset Pintu.";
+    in-out property <string> status-text: "Siap. Klik 'Sync Semua' untuk memuat 19 aset Pintu.";
     in-out property <bool> is-busy: false;
-    in-out property <string> perf-footer: "Engine: Pure Rust (Software Renderer ~15-30 MB RAM)";
+    in-out property <string> perf-footer: "Engine: Pure Rust v2.2 (Software Renderer ~15-30 MB RAM)";
 
+    // Tab 0: Scanner Rp11rb + Live Micro-Recovery Banner
+    in-out property <bool> market-risk-on: true;
+    in-out property <string> regime-banner: "REZIM PASAR: Memuat data... Klik 'Sync Semua' untuk update terbaru.";
+    in-out property <string> top2-banner: "Top-2 Momentum Bulanan (Anti Dust-Lock): -";
+    in-out property <string> breakout-banner: "Stage 2 Breakout 55-Hari: -";
     in-out property <[ScanRow]> scan-rows: [];
 
+    // Tab 1: Chart & Recovery Calculator
     in-out property <int> selected-stock-idx: 0;
     in-out property <image> chart-image;
     in-out property <string> detail-title: "SPYX (SPY)";
     in-out property <string> detail-signal: "BELUM ADA DATA";
     in-out property <int> detail-trend-code: 0;
     in-out property <string> detail-risk: "-";
-    in-out property <string> detail-note: "Klik 'Sync Semua' atau pilih saham di tab Scanner untuk melihat chart & analisis.";
+    in-out property <string> detail-note: "Klik 'Sync Semua' atau pilih saham di Tab 1 untuk melihat chart & aturan entry/exit.";
     in-out property <string> detail-price: "-";
     in-out property <string> detail-smas: "SMA20: - | SMA50: - | SMA200: -";
-    in-out property <string> detail-indicators: "RSI(14): - | ATR(14): - | DD 52W: -";
-    in-out property <string> detail-plan: "Break-Even Taker: - | Area SL: - | Area TP: -";
+    in-out property <string> detail-indicators: "RSI(14): - | ATR(14): - | Mom 6-12B: - | DD 52W: -";
+    in-out property <string> detail-plan: "BE Maker (+0,46%): - | Stop-Limit -8%: - | Trail Exit: SMA50";
 
     in-out property <string> rec-initial-idr: "100000";
     in-out property <string> rec-current-idr: "60000";
-    in-out property <string> rec-target-pct: "0";
-    in-out property <string> rec-loss-summary: "Loss: -Rp 40.000 (-40.0%)";
-    in-out property <string> rec-gain-summary: "Butuh naik: +66.7% (Gross) | +67.6% (Maker) | +68.0% (Taker) | +69.1% (IDR Direct)";
-    in-out property <string> rec-advice: "MODE MODAL MIKRO (< Rp 250.000): Fokus ke xStocks min Rp 11.000 (SPYX / QQQX). Hindari Ondo (min Rp 100.000).";
+    in-out property <string> rec-dca-idr: "20000";
+    in-out property <string> rec-loss-summary: "";
+    in-out property <string> rec-gain-summary: "";
+    in-out property <string> rec-time-summary: "";
+    in-out property <string> rec-advice: "";
 
+    // Tab 2: TAA & Stress Test
     in-out property <int> selected-strategy: 0;
-    in-out property <string> capital-idr: "100000";
+    in-out property <string> capital-idr: "60000";
     in-out property <string> gate-status: "BELUM DIUJI";
     in-out property <bool> gate-passed: false;
     in-out property <string> gate-metrics: "WFE: - | 95% Boot CI: - | DSR: -";
@@ -89,7 +97,7 @@ export component AppWindow inherits Window {
             border-radius: 8px;
             border-width: 1px;
             border-color: #252b3b;
-            height: 62px;
+            height: 60px;
 
             HorizontalBox {
                 padding: 10px;
@@ -100,13 +108,13 @@ export component AppWindow inherits Window {
                     padding: 0px;
                     spacing: 2px;
                     Text {
-                        text: "STOCK ANALYZER v2.1";
+                        text: "STOCK ANALYZER v2.2";
                         color: #d4af37;
                         font-size: 16px;
                         font-weight: 700;
                     }
                     Text {
-                        text: "Pintu xStocks Scanner + Chart + Reality Gate (Pure Rust)";
+                        text: "15 Aset Pintu Rp11rb + Stage 2 Breakout + Top-2 Momentum (Pure Rust)";
                         color: #9aa4b8;
                         font-size: 10px;
                     }
@@ -117,7 +125,7 @@ export component AppWindow inherits Window {
                     spacing: 6px;
 
                     Button {
-                        text: root.active-tab == 0 ? "[1] Scanner xStocks *" : "[1] Scanner xStocks";
+                        text: root.active-tab == 0 ? "[1] Scanner Rp11rb *" : "[1] Scanner Rp11rb";
                         clicked => { root.active-tab = 0; }
                     }
                     Button {
@@ -138,36 +146,42 @@ export component AppWindow inherits Window {
             }
         }
 
+        // TAB 0: SCANNER RP 11.000 + LIVE MICRO RECOVERY PICKS
         if root.active-tab == 0 : VerticalBox {
             padding: 0px;
-            spacing: 10px;
+            spacing: 8px;
             vertical-stretch: 1;
 
+            // Live Micro-Recovery Strategy Box
             Rectangle {
-                background: #131c2e;
+                background: root.market-risk-on ? #11221b : #291519;
                 border-radius: 8px;
                 border-width: 1px;
-                border-color: #263959;
-                height: 44px;
+                border-color: root.market-risk-on ? #22c55e : #ef4444;
+                height: 82px;
 
-                HorizontalBox {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    alignment: space-between;
+                VerticalBox {
+                    padding: 10px;
+                    spacing: 4px;
 
-                    Text {
-                        text: "Watchlist Pintu xStocks (Min Beli Rp 11.000) — Klik baris saham untuk buka Chart Candlestick & Kalkulator.";
-                        color: #93c5fd;
-                        font-size: 12px;
-                        font-weight: 600;
-                        vertical-alignment: center;
+                    HorizontalBox {
+                        padding: 0px;
+                        alignment: space-between;
+                        Text {
+                            text: root.regime-banner;
+                            color: root.market-risk-on ? #4ade80 : #f87171;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.status-text;
+                            color: #94a3b8;
+                            font-size: 10px;
+                        }
                     }
-                    Text {
-                        text: root.status-text;
-                        color: #94a3b8;
-                        font-size: 11px;
-                        vertical-alignment: center;
-                    }
+
+                    Text { text: root.top2-banner; color: #f8fafc; font-size: 11px; font-weight: 600; }
+                    Text { text: root.breakout-banner; color: #38bdf8; font-size: 11px; font-weight: 600; }
                 }
             }
 
@@ -179,23 +193,23 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
 
                 VerticalBox {
-                    padding: 12px;
+                    padding: 10px;
                     spacing: 6px;
 
                     Rectangle {
                         background: #1d2330;
-                        height: 30px;
+                        height: 28px;
                         border-radius: 4px;
                         HorizontalBox {
                             padding-left: 8px;
                             padding-right: 8px;
-                            Text { text: "Pintu"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                            Text { text: "Pintu (11rb)"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
                             Text { text: "Harga USD"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
                             Text { text: "1H %"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
-                            Text { text: "20H %"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                            Text { text: "Mom 6-12B"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
                             Text { text: "DD 52W"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
                             Text { text: "RSI(14)"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
-                            Text { text: "Status Tren"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 2; vertical-alignment: center; }
+                            Text { text: "Sinyal Strategi"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 2; vertical-alignment: center; }
                             Text { text: "Risiko"; color: #d4af37; font-size: 11px; font-weight: 700; horizontal-stretch: 2; vertical-alignment: center; }
                         }
                     }
@@ -203,26 +217,26 @@ export component AppWindow inherits Window {
                     ScrollView {
                         VerticalBox {
                             padding: 0px;
-                            spacing: 5px;
+                            spacing: 4px;
                             for row[idx] in root.scan-rows : Rectangle {
-                                background: #11151d;
-                                height: 38px;
+                                background: row.trend_code == 3 ? #10261e : #11151d;
+                                height: 34px;
                                 border-radius: 5px;
                                 border-width: 1px;
-                                border-color: row.trend_code == 1 ? #1e3a2f : (row.trend_code == -1 ? #3f1d24 : #232a3a);
+                                border-color: row.trend_code == 3 ? #22c55e : (row.trend_code == 1 ? #1e3a2f : (row.trend_code == -1 ? #3f1d24 : #232a3a));
 
                                 HorizontalBox {
                                     padding-left: 8px;
                                     padding-right: 8px;
                                     Text { text: row.pintu_symbol; color: #f8fafc; font-size: 12px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
-                                    Text { text: row.price_usd; color: #e2e8f0; font-size: 12px; horizontal-stretch: 1; vertical-alignment: center; }
+                                    Text { text: row.price_usd; color: #e2e8f0; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
                                     Text { text: row.chg_1d; color: #cbd5e1; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
-                                    Text { text: row.mom_20d; color: #cbd5e1; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+                                    Text { text: row.mom_6m12m; color: #38bdf8; font-size: 11px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
                                     Text { text: row.dd_52w; color: #f87171; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
                                     Text { text: row.rsi14; color: #cbd5e1; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
                                     Text {
                                         text: row.signal_label;
-                                        color: row.trend_code == 1 ? #4ade80 : (row.trend_code == -1 ? #f87171 : #fbbf24);
+                                        color: row.trend_code == 3 ? #34d399 : (row.trend_code == 1 ? #4ade80 : (row.trend_code == -1 ? #f87171 : #fbbf24));
                                         font-size: 11px;
                                         font-weight: 700;
                                         horizontal-stretch: 2;
@@ -245,17 +259,18 @@ export component AppWindow inherits Window {
             }
         }
 
+        // TAB 1: CHART CANDLESTICK + KALKULATOR RECOVERY & MICRO-DCA
         if root.active-tab == 1 : VerticalBox {
             padding: 0px;
             spacing: 10px;
             vertical-stretch: 1;
 
             Rectangle {
-                background: root.detail-trend-code == 1 ? #12261e : (root.detail-trend-code == -1 ? #291519 : #1b1f2a);
+                background: (root.detail-trend-code == 1 || root.detail-trend-code == 3) ? #12261e : (root.detail-trend-code == -1 ? #291519 : #1b1f2a);
                 border-radius: 8px;
                 border-width: 1px;
-                border-color: root.detail-trend-code == 1 ? #22c55e : (root.detail-trend-code == -1 ? #ef4444 : #334155);
-                height: 54px;
+                border-color: (root.detail-trend-code == 1 || root.detail-trend-code == 3) ? #22c55e : (root.detail-trend-code == -1 ? #ef4444 : #334155);
+                height: 52px;
 
                 HorizontalBox {
                     padding-left: 12px;
@@ -267,8 +282,8 @@ export component AppWindow inherits Window {
                         padding: 0px;
                         spacing: 10px;
                         ComboBox {
-                            width: 145px;
-                            model: ["SPYX", "QQQX", "NVDAX", "AAPLX", "MSFTX", "GOOGLX", "AMZNX", "METAX", "TSLAX"];
+                            width: 140px;
+                            model: ["SPYX", "QQQX", "GLDX", "TLTON", "NVDAX", "AVGOON", "AMDON", "AAPLX", "MSFTX", "GOOGLX", "AMZNX", "METAX", "TSLAX", "COINX", "MSTRON"];
                             current-index <=> root.selected-stock-idx;
                             selected => { root.select-stock(root.selected-stock-idx); }
                         }
@@ -281,7 +296,7 @@ export component AppWindow inherits Window {
                         }
                         Text {
                             text: root.detail-signal;
-                            color: root.detail-trend-code == 1 ? #4ade80 : (root.detail-trend-code == -1 ? #f87171 : #fbbf24);
+                            color: (root.detail-trend-code == 1 || root.detail-trend-code == 3) ? #4ade80 : (root.detail-trend-code == -1 ? #f87171 : #fbbf24);
                             font-size: 13px;
                             font-weight: 700;
                             vertical-alignment: center;
@@ -313,7 +328,7 @@ export component AppWindow inherits Window {
                         padding: 10px;
                         spacing: 6px;
                         Text {
-                            text: "Grafik Candlestick 90 Hari | Emas = SMA20 | Biru = SMA50 | Ungu = SMA200";
+                            text: "Grafik Candlestick 90 Hari | Emas = SMA20 | Biru = SMA50 (Trail Exit) | Ungu = SMA200";
                             color: #94a3b8;
                             font-size: 11px;
                         }
@@ -335,7 +350,7 @@ export component AppWindow inherits Window {
                     VerticalBox {
                         padding: 12px;
                         spacing: 8px;
-                        Text { text: "Analisis & Rencana Fee Pintu"; color: #d4af37; font-size: 13px; font-weight: 700; }
+                        Text { text: "Rencana Trade Pintu Pro (Post-Only Maker)"; color: #d4af37; font-size: 13px; font-weight: 700; }
                         Text { text: root.detail-smas; color: #e2e8f0; font-size: 11px; wrap: word-wrap; }
                         Text { text: root.detail-indicators; color: #cbd5e1; font-size: 11px; wrap: word-wrap; }
                         Text { text: root.detail-plan; color: #38bdf8; font-size: 11px; font-weight: 600; wrap: word-wrap; }
@@ -353,7 +368,7 @@ export component AppWindow inherits Window {
 
                 VerticalBox {
                     padding: 12px;
-                    spacing: 8px;
+                    spacing: 6px;
 
                     HorizontalBox {
                         padding: 0px;
@@ -361,7 +376,7 @@ export component AppWindow inherits Window {
                         alignment: space-between;
 
                         Text {
-                            text: "Kalkulator Recovery & Fee Pintu (Cocok untuk Cek Modal Rp 60rb - Rp 100rb+)";
+                            text: "Kalkulator Recovery 60rb -> 100rb + Micro-DCA (Pintu Pro Post-Only)";
                             color: #d4af37;
                             font-size: 13px;
                             font-weight: 700;
@@ -373,32 +388,34 @@ export component AppWindow inherits Window {
                             spacing: 6px;
                             Text { text: "Modal Awal:"; color: #94a3b8; font-size: 11px; vertical-alignment: center; }
                             LineEdit {
-                                width: 95px;
+                                width: 88px;
                                 text <=> root.rec-initial-idr;
-                                edited(v) => { root.recovery-changed(v, root.rec-current-idr, root.rec-target-pct); }
+                                edited(v) => { root.recovery-changed(v, root.rec-current-idr, root.rec-dca-idr); }
                             }
                             Text { text: "Saldo Skrg:"; color: #94a3b8; font-size: 11px; vertical-alignment: center; }
                             LineEdit {
-                                width: 95px;
+                                width: 88px;
                                 text <=> root.rec-current-idr;
-                                edited(v) => { root.recovery-changed(root.rec-initial-idr, v, root.rec-target-pct); }
+                                edited(v) => { root.recovery-changed(root.rec-initial-idr, v, root.rec-dca-idr); }
                             }
-                            Text { text: "Target %:"; color: #94a3b8; font-size: 11px; vertical-alignment: center; }
+                            Text { text: "DCA/bln:"; color: #94a3b8; font-size: 11px; vertical-alignment: center; }
                             LineEdit {
-                                width: 55px;
-                                text <=> root.rec-target-pct;
+                                width: 78px;
+                                text <=> root.rec-dca-idr;
                                 edited(v) => { root.recovery-changed(root.rec-initial-idr, root.rec-current-idr, v); }
                             }
                         }
                     }
 
-                    Text { text: root.rec-loss-summary; color: #f87171; font-size: 12px; font-weight: 700; }
-                    Text { text: root.rec-gain-summary; color: #4ade80; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+                    Text { text: root.rec-loss-summary; color: #f87171; font-size: 11px; font-weight: 700; }
+                    Text { text: root.rec-gain-summary; color: #4ade80; font-size: 11px; font-weight: 600; wrap: word-wrap; }
+                    Text { text: root.rec-time-summary; color: #38bdf8; font-size: 11px; font-weight: 600; wrap: word-wrap; }
                     Text { text: root.rec-advice; color: #cbd5e1; font-size: 11px; wrap: word-wrap; }
                 }
             }
         }
 
+        // TAB 2: PORTOFOLIO TAA & PINTU REALITY GATE
         if root.active-tab == 2 : VerticalBox {
             padding: 0px;
             spacing: 10px;
@@ -530,7 +547,7 @@ export component AppWindow inherits Window {
                     spacing: 6px;
 
                     Text {
-                        text: root.micro-mode-banner == "" ? "Live Action Ticket - Pintu Pro Spot (Limit Maker 21:35-04:00 WIB)" : root.micro-mode-banner;
+                        text: root.micro-mode-banner == "" ? "Live Action Ticket - Pintu Pro Spot (Post-Only Limit 21:35-04:00 WIB)" : root.micro-mode-banner;
                         color: root.micro-mode-banner == "" ? #d4af37 : #fbbf24;
                         font-size: 12px;
                         font-weight: 700;

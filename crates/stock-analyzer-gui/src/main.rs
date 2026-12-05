@@ -3,8 +3,10 @@
 mod chart;
 
 use quant_core::engine::AlignedMarket;
-use quant_core::models::{DailyBar, PintuIssuer};
-use quant_core::scanner::{analyze_stock, compute_recovery_plan, StockScanResult};
+use quant_core::models::DailyBar;
+use quant_core::scanner::{
+    analyze_stock, compute_micro_recovery_picks, compute_recovery_plan, StockScanResult,
+};
 use quant_core::store::SqliteMarketStore;
 use quant_core::strategies::{generate_live_tickets, run_strategy_matrix, StrategyKind};
 use quant_core::sync::sync_all;
@@ -33,7 +35,7 @@ fn main() -> Result<(), slint::PlatformError> {
         scans: Vec::new(),
     }));
 
-    update_recovery_ui(&ui, "100000", "60000", "0");
+    update_recovery_ui(&ui, "100000", "60000", "20000");
 
     {
         let ui_weak = ui.as_weak();
@@ -49,13 +51,13 @@ fn main() -> Result<(), slint::PlatformError> {
                         guard.bars_by_ticker = bars_map;
                         guard.scans = scans;
                     }
-                    push_scanner_and_chart(ui_weak.clone(), Arc::clone(&cache_clone), 0);
+                    push_scanner_and_chart(ui_weak.clone(), Arc::clone(&cache_clone), 0, 60_000.0);
                     run_eval_and_update(
                         ui_weak,
                         m_arc,
                         0,
-                        100_000.0,
-                        "Cache offline siap. Klik 'Sync Semua' untuk update xStocks terbaru.".to_string(),
+                        60_000.0,
+                        "Cache offline siap. Klik 'Sync Semua' untuk update 15 aset Rp11rb.".to_string(),
                     );
                 }
             }
@@ -69,9 +71,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_weak.upgrade() else { return };
             let strat_idx = u.get_selected_strategy();
             let stock_idx = u.get_selected_stock_idx();
-            let cap = parse_idr(&u.get_capital_idr(), 100_000.0);
+            let cap = parse_idr(&u.get_capital_idr(), 60_000.0);
             u.set_is_busy(true);
-            u.set_status_text("Syncing 14 aset Pintu (xStocks + ETF TAA)...".into());
+            u.set_status_text("Syncing 19 aset Pintu (15 Rp11rb + ETF TAA)...".into());
 
             let w = ui_weak.clone();
             let cache_bg = Arc::clone(&cache_clone);
@@ -97,7 +99,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             guard.bars_by_ticker = bars_map;
                             guard.scans = scans;
                         }
-                        push_scanner_and_chart(w.clone(), Arc::clone(&cache_bg), stock_idx);
+                        push_scanner_and_chart(w.clone(), Arc::clone(&cache_bg), stock_idx, cap);
                         run_eval_and_update(w, m_arc, strat_idx, cap, msg);
                     }
                     Err(err) => {
@@ -117,15 +119,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let cache_clone = Arc::clone(&cache);
         ui.on_select_stock(move |idx| {
-            push_scanner_and_chart(ui_weak.clone(), Arc::clone(&cache_clone), idx);
+            let cap = ui_weak
+                .upgrade()
+                .map(|u| parse_idr(&u.get_capital_idr(), 60_000.0))
+                .unwrap_or(60_000.0);
+            push_scanner_and_chart(ui_weak.clone(), Arc::clone(&cache_clone), idx, cap);
         });
     }
 
     {
         let ui_weak = ui.as_weak();
-        ui.on_recovery_changed(move |init_s, curr_s, tgt_s| {
+        let cache_clone = Arc::clone(&cache);
+        ui.on_recovery_changed(move |init_s, curr_s, dca_s| {
             if let Some(u) = ui_weak.upgrade() {
-                update_recovery_ui(&u, &init_s, &curr_s, &tgt_s);
+                update_recovery_ui(&u, &init_s, &curr_s, &dca_s);
+                let cap = parse_idr(&curr_s, 60_000.0);
+                let idx = u.get_selected_stock_idx();
+                push_scanner_and_chart(ui_weak.clone(), Arc::clone(&cache_clone), idx, cap);
             }
         });
     }
@@ -135,7 +145,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let cache_clone = Arc::clone(&cache);
         ui.on_strategy_changed(move |idx| {
             let Some(u) = ui_weak.upgrade() else { return };
-            let cap = parse_idr(&u.get_capital_idr(), 100_000.0);
+            let cap = parse_idr(&u.get_capital_idr(), 60_000.0);
             let m_opt = cache_clone.lock().unwrap().market.clone();
             if let Some(m_arc) = m_opt {
                 let w = ui_weak.clone();
@@ -152,7 +162,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_capital_changed(move |cap_str| {
             let Some(u) = ui_weak.upgrade() else { return };
             let idx = u.get_selected_strategy();
-            let cap = parse_idr(&cap_str, 100_000.0);
+            let cap = parse_idr(&cap_str, 60_000.0);
             let m_opt = cache_clone.lock().unwrap().market.clone();
             if let Some(m_arc) = m_opt {
                 let (banner, rows) = build_ticket_rows(StrategyKind::from_index(idx), &m_arc, cap);
@@ -165,35 +175,48 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.run()
 }
 
-fn update_recovery_ui(u: &AppWindow, init_s: &str, curr_s: &str, tgt_s: &str) {
+fn update_recovery_ui(u: &AppWindow, init_s: &str, curr_s: &str, dca_s: &str) {
     let init = parse_idr(init_s, 100_000.0);
     let curr = parse_idr(curr_s, 60_000.0);
-    let tgt = tgt_s.trim().replace(',', ".").parse::<f64>().unwrap_or(0.0);
-    let plan = compute_recovery_plan(init, curr, tgt);
+    let dca = parse_idr(dca_s, 0.0);
+    let plan = compute_recovery_plan(init, curr, dca);
 
     let sign = if plan.loss_idr >= 0.0 { "+" } else { "-" };
     let loss_str = format!(
-        "Posisi Saat Ini: {}{} ({:+.1}%)  |  Target Saldo: {}",
+        "Posisi: {}{} ({:+.1}%)  |  Target Balik Modal: {}  (Cair bersih ke Bank +WD Rp4.500: {})",
         sign,
         format_idr(plan.loss_idr.abs()),
         plan.loss_pct,
-        format_idr(plan.target_idr)
+        format_idr(plan.target_idr),
+        format_idr(plan.target_with_wd_idr)
     );
     let gain_str = format!(
-        "Kenaikan Dibutuhkan: {:+.1}% (Murni)  |  {:+.1}% (Pintu Maker 0,56%)  |  {:+.1}% (Taker 0,80%)  |  {:+.1}% (IDR Direct 1,46%)",
+        "Kenaikan Dibutuhkan: {:+.1}% (Murni)  |  {:+.1}% (Post-Only Maker 0,46% RT)  |  {:+.1}% (Taker 0,80% RT)",
         plan.gross_gain_needed_pct,
         plan.net_gain_maker_pct,
-        plan.net_gain_taker_pct,
-        plan.net_gain_idr_direct_pct
+        plan.net_gain_taker_pct
+    );
+    let time_str = format!(
+        "Estimasi @25% CAGR: Tanpa Top-Up = {:.1} bulan ({:.1} thn)  |  Dengan Micro-DCA {}/bln = {:.1} bulan!",
+        plan.months_zero_dca_25cagr,
+        plan.months_zero_dca_25cagr / 12.0,
+        format_idr(dca),
+        plan.months_with_dca_25cagr
     );
 
     u.set_rec_loss_summary(loss_str.into());
     u.set_rec_gain_summary(gain_str.into());
+    u.set_rec_time_summary(time_str.into());
     u.set_rec_advice(plan.advice.into());
 }
 
-fn push_scanner_and_chart(ui_weak: slint::Weak<AppWindow>, cache: Arc<Mutex<AppCache>>, stock_idx: i32) {
-    let (scan_rows, selected_scan, selected_bars) = {
+fn push_scanner_and_chart(
+    ui_weak: slint::Weak<AppWindow>,
+    cache: Arc<Mutex<AppCache>>,
+    stock_idx: i32,
+    capital_idr: f64,
+) {
+    let (scan_rows, selected_scan, selected_bars, micro_plan) = {
         let guard = cache.lock().unwrap();
         let rows: Vec<ScanRow> = guard
             .scans
@@ -203,7 +226,7 @@ fn push_scanner_and_chart(ui_weak: slint::Weak<AppWindow>, cache: Arc<Mutex<AppC
                 us_ticker: s.us_ticker.clone().into(),
                 price_usd: format!("${:.2}", s.close).into(),
                 chg_1d: format!("{:+.2}%", s.chg_1d_pct).into(),
-                mom_20d: format!("{:+.1}%", s.mom_20d_pct).into(),
+                mom_6m12m: format!("{:+.1}%", s.mom_6m_12m_pct).into(),
                 dd_52w: format!("{:.1}%", s.dd_52w_pct).into(),
                 rsi14: format!("{:.1}", s.rsi14).into(),
                 signal_label: s.signal_label.clone().into(),
@@ -212,18 +235,24 @@ fn push_scanner_and_chart(ui_weak: slint::Weak<AppWindow>, cache: Arc<Mutex<AppC
             })
             .collect();
 
+        let micro_plan = compute_micro_recovery_picks(&guard.scans, capital_idr);
         let idx = (stock_idx.max(0) as usize).min(guard.scans.len().saturating_sub(1));
         let sel = guard.scans.get(idx).cloned();
         let bars = sel
             .as_ref()
             .and_then(|s| guard.bars_by_ticker.get(&s.us_ticker).cloned())
             .unwrap_or_default();
-        (rows, sel, bars)
+        (rows, sel, bars, micro_plan)
     };
 
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(u) = ui_weak.upgrade() {
+            u.set_market_risk_on(micro_plan.market_risk_on);
+            u.set_regime_banner(micro_plan.regime_banner.into());
+            u.set_top2_banner(micro_plan.top2_summary.into());
+            u.set_breakout_banner(micro_plan.breakout_summary.into());
             u.set_scan_rows(ModelRc::from(Rc::new(VecModel::from(scan_rows))));
+
             if let Some(s) = selected_scan {
                 let img = chart::render_candlestick_chart(&selected_bars);
                 u.set_chart_image(img);
@@ -234,22 +263,22 @@ fn push_scanner_and_chart(ui_weak: slint::Weak<AppWindow>, cache: Arc<Mutex<AppC
                 u.set_detail_risk(format!("Risiko: {} | Min Beli: Rp 11.000", s.risk_level).into());
                 u.set_detail_smas(
                     format!(
-                        "SMA20: ${:.2}  |  SMA50: ${:.2}  |  SMA200: ${:.2}",
+                        "SMA20: ${:.2}  |  SMA50 (Trail Exit): ${:.2}  |  SMA200: ${:.2}",
                         s.sma20, s.sma50, s.sma200
                     )
                     .into(),
                 );
                 u.set_detail_indicators(
                     format!(
-                        "RSI(14): {:.1}  |  ATR(14): {:.2}%  |  Momentum 20H: {:+.1}%  |  DD 52W: {:.1}%",
-                        s.rsi14, s.atr14_pct, s.mom_20d_pct, s.dd_52w_pct
+                        "RSI(14): {:.1}  |  Mom 6-12B: {:+.1}%  |  55H High: ${:.2}  |  DD 52W: {:.1}%",
+                        s.rsi14, s.mom_6m_12m_pct, s.high_55d, s.dd_52w_pct
                     )
                     .into(),
                 );
                 u.set_detail_plan(
                     format!(
-                        "Break-Even Taker (+0,80%): ${:.2}  |  Area SL (-2xATR): ${:.2}  |  Area TP (+3xATR): ${:.2}",
-                        s.breakeven_taker_usd, s.suggested_sl_usd, s.suggested_tp_usd
+                        "BE Post-Only Maker (+0,46%): ${:.2}  |  Hard Stop -8%: ${:.2} (Limit ${:.2})  |  Target +25%: ${:.2}",
+                        s.breakeven_maker_usd, s.stop_8pct_usd, s.stop_limit_usd, s.suggested_tp_usd
                     )
                     .into(),
                 );
@@ -263,7 +292,7 @@ fn build_ticket_rows(kind: StrategyKind, market: &AlignedMarket, capital_idr: f6
     let tickets = generate_live_tickets(kind, market, 15.0);
     let is_micro = capital_idr < 250_000.0;
     let banner = if is_micro {
-        "MODE MODAL MIKRO (< Rp 250.000): Hanya xStocks (min Rp 11.000). Aset Ondo (min Rp 100.000) otomatis diubah ke HOLD IDR.".to_string()
+        "MODE MODAL MIKRO (< Rp 250.000): Hanya aset min Rp 11.000 (SPYX, QQQX, GLDX, TLTON). Aset min Rp 100.000 otomatis jadi HOLD IDR.".to_string()
     } else {
         String::new()
     };
@@ -272,19 +301,19 @@ fn build_ticket_rows(kind: StrategyKind, market: &AlignedMarket, capital_idr: f6
         .into_iter()
         .map(|tk| {
             let alloc = capital_idr * (tk.target_weight_pct / 100.0);
-            let is_ondo = find_asset_by_pintu(&tk.pintu_symbol)
-                .map(|a| a.issuer == PintuIssuer::Ondo24x5)
-                .unwrap_or(false);
+            let min_order = find_asset_by_pintu(&tk.pintu_symbol)
+                .map(|a| a.min_order_idr)
+                .unwrap_or(100_000);
 
-            if is_micro && is_ondo {
+            if is_micro && min_order > 11_000 {
                 TicketRow {
                     pintu_symbol: "HOLD IDR (Cash)".into(),
                     us_ticker: format!("(ganti {})", tk.pintu_symbol).into(),
                     weight: format!("{:.1}%", tk.target_weight_pct).into(),
                     idr_amount: format_idr(alloc).into(),
                     ref_usd: "-".into(),
-                    max_limit_usd: "Min Ondo 100rb".into(),
-                    note: "Disimpan di IDR karena saldo di bawah min order Ondo".into(),
+                    max_limit_usd: "Min 100rb".into(),
+                    note: "Disimpan di IDR karena saldo di bawah min order aset ini".into(),
                 }
             } else {
                 TicketRow {
@@ -347,7 +376,7 @@ fn run_eval_and_update(
             u.set_micro_mode_banner(micro_banner.into());
             u.set_perf_footer(
                 format!(
-                    "Data s/d {} | Evaluasi + 2.000 Bootstrap selesai dalam {} ms | Pure Rust Software Renderer",
+                    "Data s/d {} | Evaluasi + 2.000 Bootstrap selesai dalam {} ms | Pure Rust v2.2 Software Renderer",
                     last_date, elapsed_ms
                 )
                 .into(),
